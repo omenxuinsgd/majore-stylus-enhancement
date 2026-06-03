@@ -12,11 +12,12 @@ interface SignatureCanvasProps {
 export function SignatureCanvas({ onSave, penColor = "#000000" }: SignatureCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const signaturePadRef = useRef<any>(null);
-  const [strokeWidth, setStrokeWidth] = useState(2.5);
+  const [strokeWidth, setStrokeWidth] = useState(3);
   const [history, setHistory] = useState<string[]>([]);
   const [isDrawing, setIsDrawing] = useState(false);
+  const [smoothingLevel, setSmoothingLevel] = useState(0.95); // Sangat tinggi untuk stylus bermasalah
 
-  // Inisialisasi Signature Pad dengan konfigurasi untuk stylus
+  // Inisialisasi Signature Pad dengan konfigurasi AGGRESIF untuk stylus
   useEffect(() => {
     if (!canvasRef.current) return;
 
@@ -35,22 +36,41 @@ export function SignatureCanvas({ onSave, penColor = "#000000" }: SignatureCanva
       ctx.scale(ratio, ratio);
     }
 
-    // Konfigurasi untuk stylus bermasalah
+    // === KONFIGURASI KHUSUS STYLUS BERMASALAH ===
     const signaturePad = new SignaturePad(canvas, {
       backgroundColor: "rgb(255, 255, 255)",
       penColor: penColor,
-      minWidth: strokeWidth * 0.5,
+      minWidth: strokeWidth * 0.8,  // Lebih tebal untuk menutupi putusan
       maxWidth: strokeWidth,
-      velocityFilterWeight: 0.7, // Kunci utama untuk smoothing stylus
-      throttle: 16, // 60fps
+      velocityFilterWeight: smoothingLevel, // 0.95 = smoothing sangat kuat
+      throttle: 32, // Lebih lambat = lebih stabil
+      dotSize: 3.5, // Ukuran titik untuk click/tekanan ringan
     });
 
     signaturePadRef.current = signaturePad;
 
+    // Event listener untuk debugging
+    const handleTouchMove = (e: TouchEvent) => {
+      if (signaturePadRef.current?._drawing) {
+        const touch = e.touches[0];
+        console.log(`Touch at: ${touch.clientX}, ${touch.clientY}`);
+      }
+    };
+    
+    canvas.addEventListener('touchmove', handleTouchMove);
+
     return () => {
       signaturePad.off();
+      canvas.removeEventListener('touchmove', handleTouchMove);
     };
   }, []);
+
+  // Update parameter saat smoothing level berubah
+  useEffect(() => {
+    if (signaturePadRef.current) {
+      signaturePadRef.current.velocityFilterWeight = smoothingLevel;
+    }
+  }, [smoothingLevel]);
 
   // Update warna pena
   useEffect(() => {
@@ -62,7 +82,7 @@ export function SignatureCanvas({ onSave, penColor = "#000000" }: SignatureCanva
   // Update ketebalan pena
   useEffect(() => {
     if (signaturePadRef.current) {
-      signaturePadRef.current.minWidth = strokeWidth * 0.5;
+      signaturePadRef.current.minWidth = strokeWidth * 0.8;
       signaturePadRef.current.maxWidth = strokeWidth;
     }
   }, [strokeWidth]);
@@ -76,11 +96,13 @@ export function SignatureCanvas({ onSave, penColor = "#000000" }: SignatureCanva
 
   const handleBegin = useCallback(() => {
     setIsDrawing(true);
+    console.log("Drawing started");
   }, []);
 
   const handleEnd = useCallback(() => {
     setIsDrawing(false);
     saveToHistory();
+    console.log("Drawing ended");
   }, [saveToHistory]);
 
   const clearCanvas = useCallback(() => {
@@ -152,13 +174,24 @@ export function SignatureCanvas({ onSave, penColor = "#000000" }: SignatureCanva
           onMouseDown={() => signaturePadRef.current?.onBegin()}
           onMouseMove={() => signaturePadRef.current?._drawing && signaturePadRef.current._strokeUpdate()}
           onMouseUp={() => signaturePadRef.current?.onEnd()}
-          onTouchStart={() => signaturePadRef.current?.onBegin()}
-          onTouchMove={() => signaturePadRef.current?._drawing && signaturePadRef.current._strokeUpdate()}
-          onTouchEnd={() => signaturePadRef.current?.onEnd()}
+          onTouchStart={(e) => {
+            e.preventDefault();
+            signaturePadRef.current?.onBegin();
+          }}
+          onTouchMove={(e) => {
+            e.preventDefault();
+            if (signaturePadRef.current?._drawing) {
+              signaturePadRef.current._strokeUpdate();
+            }
+          }}
+          onTouchEnd={(e) => {
+            e.preventDefault();
+            signaturePadRef.current?.onEnd();
+          }}
         />
       </div>
 
-      {/* Kontrol Sederhana */}
+      {/* Kontrol dengan Smoothing Level */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           {/* Warna Pena */}
@@ -181,12 +214,12 @@ export function SignatureCanvas({ onSave, penColor = "#000000" }: SignatureCanva
             <label className="text-sm font-medium text-gray-700">Tebal:</label>
             <input
               type="range"
-              min="1"
-              max="5"
+              min="2"
+              max="8"
               step="0.5"
               value={strokeWidth}
               onChange={(e) => setStrokeWidth(parseFloat(e.target.value))}
-              className="w-32 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
+              className="w-32"
               style={{
                 WebkitAppearance: "none",
                 background: "#e5e7eb",
@@ -195,6 +228,27 @@ export function SignatureCanvas({ onSave, penColor = "#000000" }: SignatureCanva
               }}
             />
             <span className="text-xs text-gray-500">{strokeWidth}px</span>
+          </div>
+
+          {/* Smoothing Level - KUNCI UTAMA */}
+          <div className="flex items-center gap-2">
+            <label className="text-sm font-medium text-gray-700">Smoothing:</label>
+            <input
+              type="range"
+              min="0.5"
+              max="0.98"
+              step="0.01"
+              value={smoothingLevel}
+              onChange={(e) => setSmoothingLevel(parseFloat(e.target.value))}
+              className="w-32"
+              style={{
+                WebkitAppearance: "none",
+                background: "#e5e7eb",
+                borderRadius: "5px",
+                height: "4px",
+              }}
+            />
+            <span className="text-xs text-gray-500">{Math.round(smoothingLevel * 100)}%</span>
           </div>
         </div>
 
@@ -220,12 +274,25 @@ export function SignatureCanvas({ onSave, penColor = "#000000" }: SignatureCanva
         </div>
       </div>
 
-      {/* Status Drawing */}
+      {/* Status Drawing & Tips */}
       {isDrawing && (
         <p className="text-sm text-blue-500 animate-pulse">
-          ✍️ Sedang menulis signature...
+          ✍️ Sedang menulis signature... (Smoothing: {Math.round(smoothingLevel * 100)}%)
         </p>
       )}
+
+      {/* Tips Khusus untuk Stylus Bermasalah */}
+      <div className="mt-2 p-3 bg-orange-50 border border-orange-200 rounded-lg">
+        <p className="text-sm text-orange-700">
+          ⚠️ <strong>Stylus putus-putus?</strong> Coba:
+        </p>
+        <ul className="text-xs text-orange-600 mt-1 list-disc list-inside">
+          <li>Atur <strong>Smoothing ke 90-95%</strong> (slider di atas)</li>
+          <li>Gunakan <strong>tekanan yang konsisten</strong> (tidak terlalu keras, tidak terlalu ringan)</li>
+          <li>Jika masih putus, <strong>gambar sedikit lebih lambat</strong></li>
+          <li>Stylus <strong>ujung cakram (disc tip)</strong> lebih baik dari ujung karet biasa</li>
+        </ul>
+      </div>
     </div>
   );
 }
